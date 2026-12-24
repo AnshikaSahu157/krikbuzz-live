@@ -1,5 +1,8 @@
 import http from 'node:http';
-import { signup, login, fail } from './auth.js';
+
+import { signup, login, fail, requireUser } from './auth.js';
+import { TEAMS, ballsSince, latestBall } from './match.js';
+import { bowl } from './simulator.js';
 
 async function readJson(req) {
   let raw = '';
@@ -14,6 +17,18 @@ async function route(req) {
   if (req.url === '/api/health') return { status: 'ok' };
   if (req.method === 'POST' && req.url === '/api/auth/signup') return signup(await readJson(req));
   if (req.method === 'POST' && req.url === '/api/auth/login') return login(await readJson(req));
+
+  // new in step 3
+  const url = new URL(req.url, 'http://localhost');
+  if (req.method === 'GET' && url.pathname === '/api/matches')
+    return { matches: [{ id: 'demo', teams: TEAMS, status: 'live', latest: latestBall() }] };
+  if (req.method === 'GET' && url.pathname === '/api/matches/demo/balls')
+    return { balls: ballsSince(Number(url.searchParams.get('since')) || 0) };
+  if (req.method === 'POST' && url.pathname === '/api/matches/demo/simulate') {
+    requireUser(req, 'admin');
+    return { ball: bowl() };
+  }
+
   fail(404, 'Not found');
 }
 
@@ -32,3 +47,4 @@ const server = http.createServer(async (req, res) => {
 
 const port = process.env.PORT || 3000;
 server.listen(port, () => console.log(`listening on ${port}`));
+setInterval(bowl, 2000);
