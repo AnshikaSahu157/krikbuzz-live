@@ -1,5 +1,5 @@
 import http from 'node:http';
-
+import { attachWebSocket } from './websocket.js';
 import { signup, login, fail, requireUser } from './auth.js';
 import { TEAMS, ballsSince, latestBall } from './match.js';
 import { bowl } from './simulator.js';
@@ -44,7 +44,7 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(result));
 });
-
+attachWebSocket(server);
 const port = process.env.PORT || 3000;
 server.listen(port, () => console.log(`listening on ${port}`));
 setInterval(bowl, 2000);

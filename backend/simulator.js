@@ -1,4 +1,5 @@
 import { TEAMS, latestBall, saveBall, inningsOver } from './match.js';
+import { broadcast } from './websocket.js';
 
 function newInnings(prev) {
   const second = prev?.innings === 1;
@@ -42,5 +43,7 @@ export function bowl() {
   if (!extra && legalBalls % 6 === 0) [striker, nonStriker] = [nonStriker, striker];
 
   const result = wicket ? 'OUT!' : extra || `${batRuns} run(s)`;
-  return saveBall({ ...ball, striker, nonStriker, commentary: `${ball.bowler} to ${ball.batter}: ${result}` });
+    const saved = saveBall({ ...ball, striker, nonStriker, commentary: `${ball.bowler} to ${ball.batter}: ${result}` });
+  broadcast('demo', saved);
+  return saved;
 }
