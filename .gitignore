@@ -1,3 +1,7 @@
 node_modules/
 .env
-*.db*
+.env.*
+!.env.example
+dist/
+backend/krik.db
+backend/krik-backup.db
