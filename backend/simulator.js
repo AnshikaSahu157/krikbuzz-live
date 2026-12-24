@@ -1,6 +1,7 @@
 import { TEAMS, latestBall, saveBall, inningsOver } from './match.js';
 import { broadcast } from './websocket.js';
 import { settle } from './predictions.js';
+import { addCommentary } from './commentary.js';
 function newInnings(prev) {
   const second = prev?.innings === 1;
   return {
@@ -46,5 +47,6 @@ export function bowl() {
     const saved = saveBall({ ...ball, striker, nonStriker, commentary: `${ball.bowler} to ${ball.batter}: ${result}` });
   settle(saved);
     broadcast('demo', saved);
+    addCommentary(saved).catch(console.error);
   return saved;
 }

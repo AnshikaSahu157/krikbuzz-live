@@ -4,6 +4,7 @@ import { signup, login, fail, requireUser } from './auth.js';
 import { TEAMS, ballsSince, latestBall } from './match.js';
 import { bowl } from './simulator.js';
 import { sendChat } from './chat.js';
+import { ask } from './ask.js';
 import { predict, leaderboard, openOver } from './predictions.js';
 async function readJson(req) {
   let raw = '';
@@ -19,7 +20,7 @@ async function route(req) {
   if (req.method === 'POST' && req.url === '/api/auth/signup') return signup(await readJson(req));
   if (req.method === 'POST' && req.url === '/api/auth/login') return login(await readJson(req));
 
-  // new in step 3
+  
   const url = new URL(req.url, 'http://localhost');
   if (req.method === 'GET' && url.pathname === '/api/matches')
     return { matches: [{ id: 'demo', teams: TEAMS, status: 'live', latest: latestBall() }] };
@@ -38,6 +39,10 @@ async function route(req) {
   if (req.method === 'POST' && url.pathname === '/api/matches/demo/chat') {
     const user = requireUser(req);
     return sendChat(user, await readJson(req));
+  }
+    if (req.method === 'POST' && url.pathname === '/api/matches/demo/ask') {
+    requireUser(req);
+    return ask(await readJson(req));
   }
   fail(404, 'Not found');
 }
