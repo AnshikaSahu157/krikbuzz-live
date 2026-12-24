@@ -3,7 +3,7 @@ import { attachWebSocket } from './websocket.js';
 import { signup, login, fail, requireUser } from './auth.js';
 import { TEAMS, ballsSince, latestBall } from './match.js';
 import { bowl } from './simulator.js';
-
+import { predict, leaderboard, openOver } from './predictions.js';
 async function readJson(req) {
   let raw = '';
   for await (const chunk of req) {
@@ -28,6 +28,12 @@ async function route(req) {
     requireUser(req, 'admin');
     return { ball: bowl() };
   }
+    if (req.method === 'POST' && url.pathname === '/api/matches/demo/predictions') {
+    const user = requireUser(req);
+    return predict(user, await readJson(req));
+  }
+  if (req.method === 'GET' && url.pathname === '/api/matches/demo/leaderboard')
+    return { leaderboard: leaderboard(), open: openOver() };
 
   fail(404, 'Not found');
 }
