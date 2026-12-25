@@ -1,5 +1,5 @@
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, formData } from '../api.js';
 
 const QUESTIONS = [
@@ -9,28 +9,36 @@ const QUESTIONS = [
   { icon: '🏏', text: 'How is the match progressing?' }
 ];
 
-export default function Ask({ run }) {
+export default function Ask({ run, matchId })  {
   const [answer, setAnswer] = useState('');
   const [question, setQuestion] = useState('');
   const [loading, setLoading] = useState(false);
+  const [listening, setListening] = useState(false);
+
+  const recognitionRef = useRef(null);
 
   const Speech =
     window.SpeechRecognition ||
     window.webkitSpeechRecognition;
 
   const ask = q => {
-    if (!q.trim() || loading) return;
+    const cleanQuestion = q.trim();
 
-    setQuestion(q);
+    if (!cleanQuestion || loading) return;
+
+    setQuestion(cleanQuestion);
     setAnswer('');
     setLoading(true);
 
     run(async () => {
       try {
-        const data = await api('/matches/demo/ask', {
-          question: q
-        });
+        const data = await api(`/matches/${matchId}/ask`, {
+  question: q
+});
+
         setAnswer(data.answer || 'No answer received.');
+      } catch (error) {
+        setAnswer(error.message || 'Unable to get an answer. Please try again.');
       } finally {
         setLoading(false);
       }
@@ -38,26 +46,72 @@ export default function Ask({ run }) {
   };
 
   const listen = () => {
-    if (!Speech) return;
+    if (!Speech || loading) return;
 
-    const mic = new Speech();
-    mic.lang = 'en-IN';
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
 
-    mic.onresult = e => {
-      const transcript = e.results[0][0].transcript;
-      setQuestion(transcript);
-      ask(transcript);
-    };
+    try {
+      const mic = new Speech();
 
-    mic.onerror = () => {
-      setAnswer('I could not hear that. Please try typing.');
-    };
+      recognitionRef.current = mic;
 
-    mic.start();
+      mic.lang = 'en-IN';
+      mic.continuous = false;
+      mic.interimResults = false;
+      mic.maxAlternatives = 1;
+
+      mic.onstart = () => {
+        setListening(true);
+        setAnswer('Listening... Speak your question.');
+      };
+
+      mic.onresult = event => {
+        const transcript = event.results[0][0].transcript;
+
+        setQuestion(transcript);
+        setAnswer('');
+
+        ask(transcript);
+      };
+
+      mic.onerror = event => {
+        setListening(false);
+
+        const messages = {
+          'not-allowed': 'Microphone permission denied. Please allow microphone access.',
+          'no-speech': 'No speech detected. Please try again.',
+          'network': 'Speech recognition network error. Please try again.',
+          'audio-capture': 'Microphone not available.'
+        };
+
+        setAnswer(
+          messages[event.error] ||
+          'Voice recognition failed. Please try typing.'
+        );
+      };
+
+      mic.onend = () => {
+        setListening(false);
+        recognitionRef.current = null;
+      };
+
+      mic.start();
+    } catch {
+      setListening(false);
+      setAnswer('Unable to start microphone. Please try again.');
+    }
   };
 
   const submit = e => {
     e.preventDefault();
+
+    if (listening) {
+      recognitionRef.current?.stop();
+    }
+
     const data = formData(e);
     ask(data.question);
   };
@@ -77,13 +131,22 @@ export default function Ask({ run }) {
 
       <div className="ask-welcome">
         <div className="assistant-icon">AI</div>
+
         <div>
           <strong>Krikbuzz AI</strong>
+
           <span className="ai-status">
-            <i /> Ready to answer
+            <i />
+            {listening
+              ? 'Listening to your question...'
+              : loading
+                ? 'Thinking...'
+                : 'Ready to answer'}
           </span>
+
           <p>
             Ask me about scores, run rates, wickets and match statistics.
+            You can type or speak your question.
           </p>
         </div>
       </div>
@@ -96,7 +159,7 @@ export default function Ask({ run }) {
         {QUESTIONS.map(q => (
           <button
             key={q.text}
-            disabled={loading}
+            disabled={loading || listening}
             onClick={() => ask(q.text)}
           >
             <span>{q.icon}</span>
@@ -114,7 +177,7 @@ export default function Ask({ run }) {
           required
           value={question}
           onChange={e => setQuestion(e.target.value)}
-          disabled={loading}
+          disabled={loading || listening}
         />
 
         {Speech && (
@@ -123,26 +186,33 @@ export default function Ask({ run }) {
             className="ask-mic"
             onClick={listen}
             disabled={loading}
-            aria-label="Ask using voice"
-            title="Speak your question"
+            aria-label={listening ? 'Stop recording' : 'Ask using voice'}
+            title={listening ? 'Stop recording' : 'Speak your question'}
           >
-            🎤
+            {listening ? '⏹️' : '🎤'}
           </button>
         )}
 
         <button
           type="submit"
           className="ask-submit"
-          disabled={loading || !question.trim()}
+          disabled={loading || listening || !question.trim()}
         >
           {loading ? 'Thinking...' : 'Ask →'}
         </button>
       </form>
 
+      {listening && (
+        <p className="voice-status" aria-live="polite">
+          🎙️ Listening... Speak clearly into your microphone.
+        </p>
+      )}
+
       {(loading || answer) && (
         <div className="ask-answer" aria-live="polite">
           <div className="answer-header">
             <span className="assistant-icon">AI</span>
+
             <div>
               <strong>Krikbuzz AI</strong>
               <span>Match response</span>
@@ -150,7 +220,9 @@ export default function Ask({ run }) {
           </div>
 
           {loading ? (
-            <p className="thinking-text">Analyzing match data...</p>
+            <p className="thinking-text">
+              Analyzing match data...
+            </p>
           ) : (
             <p className="answer-text">{answer}</p>
           )}

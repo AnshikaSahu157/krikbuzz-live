@@ -517,20 +517,139 @@ async function route(req) {
           }
 
           if (!allGames[game][innings]) {
-            allGames[game][innings] = {
-              game,
-              innings,
-              team: ball.team,
-              runs: ball.runs ?? 0,
-              wickets: ball.wickets ?? 0,
-              overs: ball.overs ?? '0.0',
-              legalBalls: ball.legalBalls ?? 0,
-              runRate: ball.runRate ?? 0,
-              target: ball.target ?? null
-            };
-          }
-        }
+  allGames[game][innings] = {
+    game,
+    innings,
+    team: ball.team,
+    runs: ball.runs ?? 0,
+    wickets: ball.wickets ?? 0,
+    overs: ball.overs ?? '0.0',
+    legalBalls: ball.legalBalls ?? 0,
+    runRate: ball.runRate ?? 0,
+    target: ball.target ?? null,
 
+    highlights: {
+      topScorer: null,
+      bestBowler: null,
+      biggestMoment: null
+    }
+  };
+}
+        }
+// Calculate complete innings highlights from all stored deliveries
+const batterStats = {};
+const bowlerStats = {};
+const biggestMoments = {};
+
+for (const row of allRows) {
+  const ball = JSON.parse(row.data);
+
+  const game = ball.game ?? 1;
+  const innings = ball.innings ?? 1;
+
+  const inningsData = allGames[game]?.[innings];
+
+  if (!inningsData) continue;
+
+  // Top scorer
+  if (ball.batter) {
+    if (!batterStats[game]) batterStats[game] = {};
+    if (!batterStats[game][innings]) {
+      batterStats[game][innings] = {};
+    }
+
+    const batter = batterStats[game][innings];
+
+    if (!batter[ball.batter]) {
+      batter[ball.batter] = {
+        name: ball.batter,
+        runs: 0,
+        balls: 0
+      };
+    }
+
+    batter[ball.batter].runs += ball.batRuns ?? 0;
+
+    if (!['wide', 'no-ball'].includes(ball.extra)) {
+      batter[ball.batter].balls++;
+    }
+  }
+
+  // Best bowler
+  if (ball.bowler) {
+    if (!bowlerStats[game]) bowlerStats[game] = {};
+    if (!bowlerStats[game][innings]) {
+      bowlerStats[game][innings] = {};
+    }
+
+    const bowler = bowlerStats[game][innings];
+
+    if (!bowler[ball.bowler]) {
+      bowler[ball.bowler] = {
+        name: ball.bowler,
+        wickets: 0
+      };
+    }
+
+    if (ball.wicket) {
+      bowler[ball.bowler].wickets++;
+    }
+  }
+
+  // Biggest moment: wicket takes priority over scoring deliveries
+  const momentScore = ball.wicket
+  ? 10
+  : ball.batRuns === 6
+    ? 8
+    : ball.batRuns === 4
+      ? 6
+      : (ball.totalRuns ?? ball.batRuns ?? 0);
+
+  const key = `${game}-${innings}`;
+
+  if (
+    !biggestMoments[key] ||
+    momentScore > biggestMoments[key].momentScore
+  ) {
+    biggestMoments[key] = {
+      momentScore,
+      type: ball.wicket ? 'wicket' : 'runs',
+      runs: ball.totalRuns ?? ball.batRuns ?? 0,
+      batter: ball.batter ?? 'Unknown',
+      over: ball.over,
+      ball: ball.ball
+    };
+  }
+}
+
+// Attach calculated highlights to each innings
+for (const [game, innings] of Object.entries(allGames)) {
+  for (const [inningsNo, inningsData] of Object.entries(innings)) {
+    const batters = Object.values(
+      batterStats[game]?.[inningsNo] ?? {}
+    );
+
+    const bowlers = Object.values(
+      bowlerStats[game]?.[inningsNo] ?? {}
+    );
+
+    const topScorer = batters.sort(
+      (a, b) => b.runs - a.runs
+    )[0] ?? null;
+
+    const bestBowler = bowlers.sort(
+      (a, b) => b.wickets - a.wickets
+    )[0] ?? null;
+
+    inningsData.highlights = {
+      topScorer,
+      bestBowler,
+      biggestMoment: biggestMoments[
+        `${game}-${inningsNo}`
+      ] ?? null
+    };
+  }
+}
         const games = Object.entries(allGames)
           .map(([game, innings]) => ({
             game: Number(game),
@@ -707,14 +826,35 @@ async function route(req) {
   // ASK THE MATCH
   // ========================================
 
-  if (
-    req.method === 'POST' &&
-    url.pathname === '/api/matches/demo/ask'
-  ) {
-    requireUser(req);
+  // ========================================
+// ASK THE MATCH
+// ========================================
 
-    return ask(await readJson(req));
+const askMatchRoute = url.pathname.match(
+  /^\/api\/matches\/([^/]+)\/ask$/
+);
+
+if (
+  req.method === 'POST' &&
+  askMatchRoute
+) {
+  requireUser(req);
+
+  const matchId = decodeURIComponent(askMatchRoute[1]);
+
+  const match = db.prepare(
+    'SELECT id FROM matches WHERE id = ?'
+  ).get(matchId);
+
+  if (!match) {
+    fail(404, 'Match not found');
   }
+
+  return ask({
+    ...(await readJson(req)),
+    matchId
+  });
+}
 
   fail(404, 'Not found');
 }

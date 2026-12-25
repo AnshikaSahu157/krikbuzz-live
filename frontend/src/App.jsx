@@ -49,6 +49,11 @@ export default function App() {
     sessionStorage.getItem('role') || ''
   );
 
+  const [notificationPermission, setNotificationPermission] = useState(
+    window.Notification?.permission || 'unsupported'
+  );
+
+  // Match operation states
   const [starting, setStarting] = useState(false);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -239,8 +244,41 @@ export default function App() {
       new Notification('Wicket!', {
         body: `${last.team} ${last.runs}/${last.wickets}`
       });
-    } catch {}
+    } catch (error) {
+      console.error('Unable to display wicket notification:', error);
+    }
   }, [last?.seq]);
+
+  // Request browser notification permission
+  async function enableNotifications() {
+    if (!('Notification' in window)) {
+      setNotificationPermission('unsupported');
+      setMsg('This browser does not support notifications.');
+      return;
+    }
+
+    try {
+      const permission = await Notification.requestPermission();
+
+      setNotificationPermission(permission);
+
+      if (permission === 'granted') {
+        setMsg('Wicket notifications enabled!');
+
+        new Notification('Krikbuzz Live', {
+          body: 'You will now receive wicket notifications.'
+        });
+      } else if (permission === 'denied') {
+        setMsg(
+          'Notifications blocked. Allow them in Chrome site settings.'
+        );
+      } else {
+        setMsg('Notification permission was not granted.');
+      }
+    } catch (error) {
+      setMsg(error.message || 'Unable to enable notifications.');
+    }
+  }
 
   // Selected match
   const selectedMatch = matches.find(
@@ -416,9 +454,7 @@ export default function App() {
       setMatches(updatedMatches);
 
       if (matchId === match.id) {
-        setMatchId(
-          updatedMatches[0]?.id || 'demo'
-        );
+        setMatchId(updatedMatches[0]?.id || 'demo');
       }
 
       setMsg(
@@ -525,6 +561,24 @@ export default function App() {
             </p>
           )}
         </div>
+
+        <button
+          className="notification-btn"
+          onClick={enableNotifications}
+          disabled={
+            notificationPermission === 'granted' ||
+            notificationPermission === 'denied' ||
+            notificationPermission === 'unsupported'
+          }
+        >
+          {notificationPermission === 'granted'
+            ? '🔔 Notifications Enabled'
+            : notificationPermission === 'denied'
+              ? '🔕 Notifications Blocked'
+              : notificationPermission === 'unsupported'
+                ? 'Notifications Unsupported'
+                : '🔔 Enable Wicket Notifications'}
+        </button>
       </header>
 
       <div className="app-connection">
@@ -710,8 +764,13 @@ export default function App() {
         </div>
 
         <div hidden={tab !== 'Stats'}>
-          <Insights balls={balls} />
-          <Ask run={run} />
+          <Insights
+            balls={balls}
+            inningsScores={selectedMatch?.inningsScores ?? []}
+            games={selectedMatch?.games ?? []}
+          />
+
+          <Ask run={run} matchId={matchId} />
         </div>
 
         <div hidden={tab !== 'Chat'}>

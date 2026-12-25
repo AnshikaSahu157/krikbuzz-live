@@ -3,8 +3,40 @@ import { db } from './db.js';
 import { askLLM } from './llm.js';
 import { broadcast } from './websocket.js';
 
+// Prevent duplicate and excessive AI commentary requests.
+const lastCommentaryByMatch = new Map();
+const pendingMatches = new Set();
+
+const COMMENTARY_INTERVAL = 30;
+const COMMENTARY_COOLDOWN_MS = 30000;
+const lastRequestAtByMatch = new Map();
+
 export async function addCommentary(ball) {
   if (process.env.AI_COMMENTARY !== 'on') return;
+
+  const matchId = ball.matchId || 'demo';
+  const now = Date.now();
+const lastRequestAt = lastRequestAtByMatch.get(matchId) || 0;
+
+if (now - lastRequestAt < COMMENTARY_COOLDOWN_MS) {
+  return;
+}
+
+  // Do not send multiple simultaneous AI requests for one match.
+  if (pendingMatches.has(matchId)) return;
+
+  const lastSeq = lastCommentaryByMatch.get(matchId) || 0;
+
+  // Generate commentary every 3 deliveries.
+  // Wickets and boundaries get priority.
+  const isImportant =
+    ball.wicket ||
+    ball.batRuns === 4 ||
+    ball.batRuns === 6;
+
+  if (!isImportant && ball.seq - lastSeq < COMMENTARY_INTERVAL) {
+    return;
+  }
 
   const {
     over,
@@ -13,8 +45,7 @@ export async function addCommentary(ball) {
     bowler,
     batRuns,
     extra,
-    wicket,
-    matchId
+    wicket
   } = ball;
 
   const facts = JSON.stringify({
@@ -26,6 +57,12 @@ export async function addCommentary(ball) {
     extra,
     wicket
   });
+
+  pendingMatches.add(matchId);
+
+  // Record the attempt to prevent repeated requests.
+  lastCommentaryByMatch.set(matchId, ball.seq);
+  lastRequestAtByMatch.set(matchId, Date.now());
 
   try {
     const line = await askLLM(
@@ -46,7 +83,7 @@ export async function addCommentary(ball) {
       'UPDATE balls SET data = ? WHERE seq = ?'
     ).run(JSON.stringify(ball), ball.seq);
 
-    broadcast(matchId || 'demo', {
+    broadcast(matchId, {
       type: 'commentary',
       seq: ball.seq,
       text: line
@@ -54,5 +91,7 @@ export async function addCommentary(ball) {
 
   } catch (error) {
     console.error('AI commentary error:', error.message);
+  } finally {
+    pendingMatches.delete(matchId);
   }
 }
