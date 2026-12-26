@@ -1221,7 +1221,8 @@ const server = http.createServer(async (req, res) => {
 
   const allowedOrigins = [
     'http://localhost:5173',
-    'https://krikbuzz-live-m525.vercel.app'
+    'https://krikbuzz-live-m525.vercel.app',
+    'https://krikbuzz-live-m525-env7vfn4s-anshikas-projects-98352f04.vercel.app'
   ];
 
   const origin = req.headers.origin;
