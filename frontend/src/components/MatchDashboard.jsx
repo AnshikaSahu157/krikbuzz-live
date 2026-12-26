@@ -230,17 +230,23 @@ export default function MatchDashboard({
                     <div className="match-summary">
                       <span>Total Games: {games.length}</span>
                       <span>
-                        Current Game: {currentGame || 'Not Started'}
-                      </span>
+  Current Game: {currentGame || (match.status === 'completed' ? 'Completed' : 'Not Started')}
+</span>
                       <span>Status: {match.status.toUpperCase()}</span>
                     </div>
 
                     <div className="current-game-heading">
                       <strong>
-                        {currentGame
-                          ? `GAME ${currentGame} — CURRENT`
-                          : 'MATCH NOT STARTED'}
-                      </strong>
+  {currentGame
+    ? match.status === 'completed'
+      ? `GAME ${currentGame} — COMPLETED`
+      : `GAME ${currentGame} — CURRENT`
+    : match.status === 'completed'
+      ? 'MATCH COMPLETED'
+      : match.status === 'upcoming'
+        ? 'MATCH NOT STARTED'
+        : 'WAITING FOR MATCH DETAILS'}
+</strong>
                     </div>
 
                     {match.inningsScores?.length > 0 ? (
@@ -249,10 +255,12 @@ export default function MatchDashboard({
                       </div>
                     ) : (
                       <p className="match-no-score">
-                        {match.status === 'upcoming'
-                          ? 'Match not started'
-                          : 'Waiting for score...'}
-                      </p>
+  {match.status === 'completed'
+    ? 'Match completed. No scorecard available.'
+    : match.status === 'upcoming'
+      ? 'Match not started'
+      : 'Waiting for score...'}
+</p>
                     )}
 
                     {match.result && (

@@ -1,5 +1,5 @@
 
-import { db } from './db.js';
+import { pool } from './db.js';
 import { fail } from './auth.js';
 
 export async function ask({ question, matchId = 'demo' }) {
@@ -11,35 +11,30 @@ export async function ask({ question, matchId = 'demo' }) {
   }
 
   // Get the latest delivery from the selected match.
-  const latestRow = db.prepare(`
+  const latestResult = await pool.query(`
     SELECT data
     FROM balls
-    WHERE match = ?
+    WHERE match = $1
     ORDER BY seq DESC
     LIMIT 1
-  `).get(matchId);
+  `, [matchId]);
 
-  if (!latestRow) {
+  const last = latestResult.rows[0]?.data;
+
+  if (!last) {
     return {
       answer: 'No match data is available yet.'
     };
   }
 
-  const last = JSON.parse(latestRow.data);
-
   // Identify supported questions locally.
-  // No Groq API call is needed.
   const q = question.toLowerCase();
 
   let intent = 'unknown';
 
-  if (
-    /top scorer|most runs|highest scorer|leading scorer|top batter/.test(q)
-  ) {
+  if (/top scorer|most runs|highest scorer|leading scorer|top batter/.test(q)) {
     intent = 'top_scorer';
-  } else if (
-    /top wicket|most wickets|best bowler|wicket taker/.test(q)
-  ) {
+  } else if (/top wicket|most wickets|best bowler|wicket taker/.test(q)) {
     intent = 'top_wicket_taker';
   } else if (/\bsixes?\b|\bmaximums?\b/.test(q)) {
     intent = 'sixes';
@@ -49,9 +44,7 @@ export async function ask({ question, matchId = 'demo' }) {
     intent = 'run_rate';
   } else if (/\btarget\b|\bchase\b/.test(q)) {
     intent = 'target';
-  } else if (
-    /\bscore\b|\bruns?\b|\bwickets?\b|\bovers?\b|progressing|match status/.test(q)
-  ) {
+  } else if (/\bscore\b|\bruns?\b|\bwickets?\b|\bovers?\b|progressing|match status/.test(q)) {
     intent = 'score';
   }
 
@@ -61,16 +54,17 @@ export async function ask({ question, matchId = 'demo' }) {
     };
   }
 
-  // Fetch deliveries from the selected match and current innings.
-  const balls = db.prepare(`
+  // Fetch deliveries from the current innings.
+  const ballsResult = await pool.query(`
     SELECT data
     FROM balls
-    WHERE match = ?
-      AND json_extract(data, '$.game') = ?
-      AND json_extract(data, '$.innings') = ?
+    WHERE match = $1
+      AND (data->>'game')::INTEGER = $2
+      AND (data->>'innings')::INTEGER = $3
     ORDER BY seq ASC
-  `).all(matchId, last.game ?? 1, last.innings ?? 1)
-    .map(row => JSON.parse(row.data));
+  `, [matchId, last.game ?? 1, last.innings ?? 1]);
+
+  const balls = ballsResult.rows.map(row => row.data);
 
   const totals = (field, getValue) => {
     const result = {};

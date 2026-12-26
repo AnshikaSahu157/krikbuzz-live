@@ -76,42 +76,38 @@ export default function App() {
     });
   };
 
-  // Load matches and refresh every 3 seconds
-  useEffect(() => {
-    let stopped = false;
+ // Load matches once when the application starts
+useEffect(() => {
+  let stopped = false;
 
-    const loadMatches = async () => {
-      try {
-        const data = await api('/matches');
+  const loadMatches = async () => {
+    try {
+      const data = await api('/matches');
 
-        if (stopped) return;
+      if (stopped) return;
 
-        const updatedMatches = data.matches || [];
+      const updatedMatches = data.matches || [];
 
-        setMatches(updatedMatches);
+      setMatches(updatedMatches);
 
-        if (
-          updatedMatches.length &&
-          !updatedMatches.some(match => match.id === matchId)
-        ) {
-          setMatchId(updatedMatches[0].id);
-        }
-      } catch (error) {
-        if (!stopped) {
-          setMsg(error.message || 'Unable to load matches');
-        }
+      setMatchId(current =>
+        updatedMatches.some(match => match.id === current)
+          ? current
+          : updatedMatches[0]?.id || current
+      );
+    } catch (error) {
+      if (!stopped) {
+        setMsg(error.message || 'Unable to load matches');
       }
-    };
+    }
+  };
 
-    loadMatches();
+  loadMatches();
 
-    const interval = setInterval(loadMatches, 3000);
-
-    return () => {
-      stopped = true;
-      clearInterval(interval);
-    };
-  }, [matchId]);
+  return () => {
+    stopped = true;
+  };
+}, []);
 
   // Apply and save theme
   useEffect(() => {
@@ -126,111 +122,105 @@ export default function App() {
   };
 
   // Connect to selected match
-  useEffect(() => {
-    let ws;
-    let timer;
-    let stopped = false;
-    let seq = 0;
+  // Connect to selected match using already-loaded match data
+useEffect(() => {
+  let ws;
+  let timer;
+  let stopped = false;
+  let seq = 0;
 
-    setBalls([]);
-    setChat([]);
-    setConn('Connecting…');
+  setBalls([]);
+  setChat([]);
+  setConn('Connecting…');
 
-    async function connect() {
-      try {
-        const data = await api('/matches');
+  const selected = matches.find(
+    match => match.id === matchId
+  );
 
-        if (stopped) return;
-
-        const selected = data.matches.find(
-          match => match.id === matchId
-        );
-
-        if (!selected) {
-          setConn('Match unavailable');
-          return;
-        }
-
-        const latest = selected.latest?.seq || 0;
-
-        liveFrom.current = latest;
-        seq = Math.max(0, latest - 150);
-
-        openSocket();
-      } catch (error) {
-        if (!stopped) {
-          setConn('Connection failed');
-          setMsg(error.message);
-        }
-      }
+  if (!selected) {
+    if (matches.length) {
+      setConn('Match unavailable');
     }
+    return;
+  }
 
-    function openSocket() {
+  const latest = selected.latest?.seq || 0;
+
+  liveFrom.current = latest;
+  seq = Math.max(0, latest - 150);
+
+  function openSocket() {
+    if (stopped) return;
+
+    const backendUrl = import.meta.env.VITE_API_URL;
+
+const wsBase = backendUrl
+  ? backendUrl.replace(/^http/, 'ws').replace(/\/$/, '')
+  : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`;
+
+ws = new WebSocket(
+  `${wsBase}/ws?matchId=${encodeURIComponent(matchId)}&since=${seq}`
+);
+
+    ws.onopen = () => {
+      if (!stopped) setConn('Live');
+    };
+
+    ws.onclose = () => {
       if (stopped) return;
 
-      ws = new WebSocket(
-        `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?matchId=${encodeURIComponent(matchId)}&since=${seq}`
-      );
-
-      ws.onopen = () => {
-        if (!stopped) setConn('Live');
-      };
-
-      ws.onclose = () => {
-        if (stopped) return;
-
-        setConn('Reconnecting…');
-        timer = setTimeout(openSocket, 2000);
-      };
-
-      ws.onerror = () => {
-        if (!stopped) setConn('Connection error');
-      };
-
-      ws.onmessage = event => {
-        try {
-          const message = JSON.parse(event.data);
-
-          if (
-            message.type === 'ball' &&
-            message.seq > seq
-          ) {
-            seq = message.seq;
-
-            setBalls(previous =>
-              [...previous, message].slice(-160)
-            );
-          }
-
-          if (message.type === 'chat') {
-            setChat(previous =>
-              [message, ...previous].slice(0, 60)
-            );
-          }
-
-          if (message.type === 'commentary') {
-            setBalls(previous =>
-              previous.map(ball =>
-                ball.seq === message.seq
-                  ? { ...ball, commentary: message.text }
-                  : ball
-              )
-            );
-          }
-        } catch {
-          console.error('Invalid WebSocket message');
-        }
-      };
-    }
-
-    connect();
-
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      ws?.close();
+      setConn('Reconnecting…');
+      timer = setTimeout(openSocket, 2000);
     };
-  }, [matchId]);
+
+    ws.onerror = () => {
+      if (!stopped) setConn('Connection error');
+    };
+
+    ws.onmessage = event => {
+      try {
+        const message = JSON.parse(event.data);
+
+        if (
+          message.type === 'ball' &&
+          message.seq > seq
+        ) {
+          seq = message.seq;
+
+          setBalls(previous =>
+            [...previous, message].slice(-160)
+          );
+        }
+
+        if (message.type === 'chat') {
+          setChat(previous =>
+            [message, ...previous].slice(0, 60)
+          );
+        }
+
+        if (message.type === 'commentary') {
+          setBalls(previous =>
+            previous.map(ball =>
+              ball.seq === message.seq
+                ? { ...ball, commentary: message.text }
+                : ball
+            )
+          );
+        }
+      } catch {
+        console.error('Invalid WebSocket message');
+      }
+    };
+  }
+
+  openSocket();
+
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    ws?.close();
+  };
+}, [matchId, matches]);
 
   // Wicket notifications
   useEffect(() => {
@@ -375,19 +365,19 @@ export default function App() {
     try {
       const token = sessionStorage.getItem('token');
 
-      const response = await fetch(
-        `/api/matches/${encodeURIComponent(id)}`,
-        {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token && {
-              Authorization: `Bearer ${token}`
-            })
-          },
-          body: JSON.stringify(updatedDetails)
-        }
-      );
+const response = await fetch(
+  `${(import.meta.env.VITE_API_URL || '').replace(/\/$/, '')}/api/matches/${encodeURIComponent(id)}`,
+  {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token && {
+        Authorization: `Bearer ${token}`
+      })
+    },
+    body: JSON.stringify(updatedDetails)
+  }
+);
 
       const result = await response.json();
 
@@ -430,17 +420,17 @@ export default function App() {
     try {
       const token = sessionStorage.getItem('token');
 
-      const response = await fetch(
-        `/api/matches/${encodeURIComponent(match.id)}`,
-        {
-          method: 'DELETE',
-          headers: {
-            ...(token && {
-              Authorization: `Bearer ${token}`
-            })
-          }
-        }
-      );
+const response = await fetch(
+  `${(import.meta.env.VITE_API_URL || '').replace(/\/$/, '')}/api/matches/${encodeURIComponent(match.id)}`,
+  {
+    method: 'DELETE',
+    headers: {
+      ...(token && {
+        Authorization: `Bearer ${token}`
+      })
+    }
+  }
+);
 
       const result = await response.json();
 
@@ -697,10 +687,11 @@ export default function App() {
       />
 
       <Scoreboard
-        balls={balls}
-        conn={conn}
-        setMsg={setMsg}
-      />
+  balls={balls}
+  conn={conn}
+  setMsg={setMsg}
+  match={selectedMatch}
+/>
 
       <nav className="app-nav" aria-label="Main navigation">
         {TABS.map(item => (
@@ -783,7 +774,7 @@ export default function App() {
               }}
             />
           ) : (
-            <Chat messages={chat} run={run} />
+            <Chat messages={chat} run={run} matchId={matchId} />
           )}
         </div>
 

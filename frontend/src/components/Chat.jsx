@@ -8,7 +8,7 @@ const REACTIONS = [
   '😱 Unbelievable!'
 ];
 
-export default function Chat({ messages, run }) {
+export default function Chat({ messages, run , matchId}) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -18,7 +18,9 @@ export default function Chat({ messages, run }) {
     run(async () => {
       setSending(true);
       try {
-        await api('/matches/demo/chat', { text: message });
+        await api(`/matches/${encodeURIComponent(matchId)}/chat`, {
+  text: message
+});
       } finally {
         setSending(false);
       }
@@ -34,7 +36,9 @@ export default function Chat({ messages, run }) {
     run(async () => {
       setSending(true);
       try {
-        await api('/matches/demo/chat', { text: message });
+        await api(`/matches/${encodeURIComponent(matchId)}/chat`, {
+  text: message
+});
         setText('');
       } finally {
         setSending(false);

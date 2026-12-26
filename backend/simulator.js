@@ -28,16 +28,18 @@ function newInnings(prev) {
 }
 
 // Bowl one delivery
-export function bowl(matchId = 'demo') {
+export async function bowl(matchId = 'demo') {
   // Get teams and match format
-  const teams = getMatchTeams(matchId);
-  const maxBalls = getMatchMaxBalls(matchId);
+  const [teams, maxBalls] = await Promise.all([
+    getMatchTeams(matchId),
+    getMatchMaxBalls(matchId)
+  ]);
 
   // Get previous delivery
-  const prev = latestBall(matchId);
+  const prev = await latestBall(matchId);
 
   // Start a new innings if necessary
-  const s = !prev || inningsOver({ ...prev, matchId })
+  const s = !prev || inningsOver(prev)
     ? newInnings(prev)
     : prev;
 
@@ -139,20 +141,23 @@ export function bowl(matchId = 'demo') {
     ? 'OUT!'
     : extra || `${batRuns} run(s)`;
 
-  // Save delivery
-  const saved = saveBall({
+  // Save delivery first
+  const saved = await saveBall({
     ...ball,
     striker,
     nonStriker,
     commentary: `${ball.bowler} to ${ball.batter}: ${result}`
   }, matchId);
 
-  // Update predictions, broadcast, and generate AI commentary
-  settle(saved);
+  // Settle predictions before broadcasting
+  await settle(saved);
 
   broadcast(matchId, saved);
 
-  addCommentary(saved).catch(console.error);
+  // AI commentary runs separately
+  addCommentary(saved).catch(error => {
+    console.error('AI commentary error:', error);
+  });
 
   return saved;
 }

@@ -1,80 +1,89 @@
 
-import { db } from './db.js';
+import { pool } from './db.js';
 
 export const TEAMS = ['Kanpur Kites', 'Pune Panthers'];
 
-// Get the actual teams for a match
-export function getMatchTeams(matchId = 'demo') {
-  const match = db.prepare(`
+export async function getMatchTeams(matchId = 'demo') {
+  const result = await pool.query(`
     SELECT team1, team2
     FROM matches
-    WHERE id = ?
-  `).get(matchId);
+    WHERE id = $1
+  `, [matchId]);
+
+  const match = result.rows[0];
 
   if (!match) return TEAMS;
 
   return [match.team1, match.team2];
 }
 
-// Get the maximum legal balls based on match type
-export function getMatchMaxBalls(matchId = 'demo') {
-  const match = db.prepare(`
+export async function getMatchMaxBalls(matchId = 'demo') {
+  const result = await pool.query(`
     SELECT match_type
     FROM matches
-    WHERE id = ?
-  `).get(matchId);
+    WHERE id = $1
+  `, [matchId]);
+
+  const match = result.rows[0];
 
   return String(match?.match_type || 'T20').toUpperCase() === 'ODI'
     ? 300
     : 120;
 }
 
-// Get deliveries after a particular sequence number
-export function ballsSince(seq, matchId = 'demo') {
-  return db.prepare(`
-    SELECT data FROM balls
-    WHERE match = ? AND seq > ?
-    ORDER BY seq
-  `).all(matchId, seq).map(row => JSON.parse(row.data));
+export async function ballsSince(seq, matchId = 'demo') {
+  const result = await pool.query(`
+    SELECT data
+    FROM balls
+    WHERE match = $1 AND seq > $2
+    ORDER BY seq ASC
+  `, [matchId, seq]);
+
+  return result.rows.map(row => row.data);
 }
 
-// Get the latest delivery of a match
-export function latestBall(matchId = 'demo') {
-  const row = db.prepare(`
-    SELECT data FROM balls
-    WHERE match = ?
+export async function latestBall(matchId = 'demo') {
+  const result = await pool.query(`
+    SELECT data
+    FROM balls
+    WHERE match = $1
     ORDER BY seq DESC
     LIMIT 1
-  `).get(matchId);
+  `, [matchId]);
 
-  return row ? JSON.parse(row.data) : null;
+  return result.rows[0]?.data ?? null;
 }
 
-// Save a delivery for a particular match
-export function saveBall(ball, matchId = 'demo') {
-  ball.matchId = matchId;
+export async function saveBall(ball, matchId = 'demo') {
+  const savedBall = {
+    ...ball,
+    matchId
+  };
 
-  ball.seq = Number(
-    db.prepare('INSERT INTO balls(match, data) VALUES(?, ?)').run(
-      matchId,
-      ''
-    ).lastInsertRowid
-  );
+  const result = await pool.query(`
+    INSERT INTO balls (match, data)
+    VALUES ($1, $2::jsonb)
+    RETURNING seq
+  `, [matchId, JSON.stringify(savedBall)]);
 
-  db.prepare('UPDATE balls SET data = ? WHERE seq = ?')
-    .run(JSON.stringify(ball), ball.seq);
+  savedBall.seq = Number(result.rows[0].seq);
 
-  return ball;
+  await pool.query(`
+    UPDATE balls
+    SET data = $1::jsonb
+    WHERE seq = $2
+  `, [JSON.stringify(savedBall), savedBall.seq]);
+
+  return savedBall;
 }
 
-// Check whether an innings has ended
-export function inningsOver(b) {
-  const matchId = b.matchId || 'demo';
-  const maxBalls = getMatchMaxBalls(matchId);
+export function inningsOver(ball) {
+  const maxBalls = Number(ball.maxBalls) ||
+    (String(ball.matchType || 'T20').toUpperCase() === 'ODI' ? 300 : 120);
 
   return (
-    b.wickets >= 10 ||
-    b.legalBalls >= maxBalls ||
-    (b.target != null && b.runs >= b.target)
+    ball.wickets >= 10 ||
+    ball.legalBalls >= maxBalls ||
+    (ball.target != null && ball.runs >= ball.target)
   );
 }

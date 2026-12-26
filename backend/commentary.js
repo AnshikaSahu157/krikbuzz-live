@@ -1,5 +1,5 @@
 
-import { db } from './db.js';
+import { pool } from './db.js';
 import { askLLM } from './llm.js';
 import { broadcast } from './websocket.js';
 
@@ -16,19 +16,16 @@ export async function addCommentary(ball) {
 
   const matchId = ball.matchId || 'demo';
   const now = Date.now();
-const lastRequestAt = lastRequestAtByMatch.get(matchId) || 0;
+  const lastRequestAt = lastRequestAtByMatch.get(matchId) || 0;
 
-if (now - lastRequestAt < COMMENTARY_COOLDOWN_MS) {
-  return;
-}
+  if (now - lastRequestAt < COMMENTARY_COOLDOWN_MS) {
+    return;
+  }
 
-  // Do not send multiple simultaneous AI requests for one match.
   if (pendingMatches.has(matchId)) return;
 
   const lastSeq = lastCommentaryByMatch.get(matchId) || 0;
 
-  // Generate commentary every 3 deliveries.
-  // Wickets and boundaries get priority.
   const isImportant =
     ball.wicket ||
     ball.batRuns === 4 ||
@@ -60,7 +57,6 @@ if (now - lastRequestAt < COMMENTARY_COOLDOWN_MS) {
 
   pendingMatches.add(matchId);
 
-  // Record the attempt to prevent repeated requests.
   lastCommentaryByMatch.set(matchId, ball.seq);
   lastRequestAtByMatch.set(matchId, Date.now());
 
@@ -75,13 +71,17 @@ if (now - lastRequestAt < COMMENTARY_COOLDOWN_MS) {
     const numbers = line.match(/\d+/g) || [];
     const allowedNumbers = facts.match(/\d+/g) || [];
 
-    if (numbers.some(n => !allowedNumbers.includes(n))) return;
+    if (numbers.some(n => !allowedNumbers.includes(n))) {
+      return;
+    }
 
     ball.commentary = line;
 
-    db.prepare(
-      'UPDATE balls SET data = ? WHERE seq = ?'
-    ).run(JSON.stringify(ball), ball.seq);
+    await pool.query(`
+      UPDATE balls
+      SET data = $1::jsonb
+      WHERE seq = $2
+    `, [JSON.stringify(ball), ball.seq]);
 
     broadcast(matchId, {
       type: 'commentary',

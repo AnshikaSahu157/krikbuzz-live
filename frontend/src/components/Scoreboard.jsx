@@ -1,7 +1,7 @@
 
 import { inningsBalls, mark, tone } from '../api.js';
 
-export default function Scoreboard({ balls, conn, setMsg }) {
+export default function Scoreboard({ balls, conn, setMsg, match }) {
   const last = balls.at(-1);
   const innings = inningsBalls(balls);
 
@@ -65,9 +65,17 @@ export default function Scoreboard({ balls, conn, setMsg }) {
       {/* Match status */}
       <div className="scoreboard-top">
         <div>
-          <span className="live-dot"></span>
-          <span className="live-label">LIVE MATCH</span>
-        </div>
+  <span className={`live-dot ${match?.status || 'unknown'}`}></span>
+  <span className="live-label">
+    {match?.status === 'completed'
+      ? 'MATCH COMPLETED'
+      : match?.status === 'upcoming'
+        ? 'UPCOMING MATCH'
+        : match?.status === 'live'
+          ? 'LIVE MATCH'
+          : 'MATCH STATUS UNKNOWN'}
+  </span>
+</div>
 
         <span className="connection-status">
           <span className="status-dot"></span>

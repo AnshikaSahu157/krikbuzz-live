@@ -1,63 +1,26 @@
 
-import { db } from './db.js';
+import { pool } from './db.js';
 import { fail } from './auth.js';
-import { latestBall, inningsOver } from './match.js';
-
-// Create the updated table for new installations.
-db.exec(`
-  CREATE TABLE IF NOT EXISTS predictions (
-    match_id TEXT NOT NULL DEFAULT 'demo',
-    user_id INTEGER NOT NULL,
-    game INTEGER NOT NULL,
-    innings INTEGER NOT NULL,
-    over_no INTEGER NOT NULL,
-    bucket TEXT NOT NULL,
-    points INTEGER,
-    UNIQUE(match_id, user_id, game, innings, over_no)
-  )
-`);
-
-// Migrate existing predictions without losing their data.
-const columns = db.prepare('PRAGMA table_info(predictions)').all();
-
-if (!columns.some(column => column.name === 'match_id')) {
-  db.exec(`
-    BEGIN;
-
-    CREATE TABLE predictions_new (
-      match_id TEXT NOT NULL DEFAULT 'demo',
-      user_id INTEGER NOT NULL,
-      game INTEGER NOT NULL,
-      innings INTEGER NOT NULL,
-      over_no INTEGER NOT NULL,
-      bucket TEXT NOT NULL,
-      points INTEGER,
-      UNIQUE(match_id, user_id, game, innings, over_no)
-    );
-
-    INSERT INTO predictions_new
-      (match_id, user_id, game, innings, over_no, bucket, points)
-    SELECT
-      'demo', user_id, game, innings, over_no, bucket, points
-    FROM predictions;
-
-    DROP TABLE predictions;
-
-    ALTER TABLE predictions_new RENAME TO predictions;
-
-    COMMIT;
-  `);
-}
+import { latestBall, inningsOver, getMatchMaxBalls } from './match.js';
 
 const BUCKETS = ['0-5', '6-10', '11+'];
 
-export function openOver(matchId = 'demo') {
-  const b = latestBall(matchId);
+export async function openOver(matchId = 'demo') {
+  const b = await latestBall(matchId);
 
-  if (!b) return { game: 1, innings: 1, over: 1 };
+  if (!b) {
+    return { game: 1, innings: 1, over: 1 };
+  }
 
-  if (!inningsOver(b) && b.over < 20) {
-    return { game: b.game, innings: b.innings, over: b.over + 1 };
+  const maxBalls = await getMatchMaxBalls(matchId);
+  const maxOvers = maxBalls / 6;
+
+  if (!inningsOver(b) && b.over < maxOvers) {
+    return {
+      game: b.game,
+      innings: b.innings,
+      over: b.over + 1
+    };
   }
 
   return b.innings === 1
@@ -65,74 +28,109 @@ export function openOver(matchId = 'demo') {
     : { game: b.game + 1, innings: 1, over: 1 };
 }
 
-export function predict(user, { innings, over, bucket, matchId = 'demo' }) {
+export async function predict(
+  user,
+  { innings, over, bucket, matchId = 'demo' }
+) {
   if (!BUCKETS.includes(bucket)) {
     fail(400, 'Bucket must be 0-5, 6-10 or 11+');
   }
 
-  const open = openOver(matchId);
+  const open = await openOver(matchId);
 
-  if (Number(innings) !== open.innings || Number(over) !== open.over) {
+  if (
+    Number(innings) !== open.innings ||
+    Number(over) !== open.over
+  ) {
     fail(409, 'That over is locked');
   }
 
-  const saved = db.prepare(`
-    INSERT OR IGNORE INTO predictions
+  const saved = await pool.query(`
+    INSERT INTO predictions
       (match_id, user_id, game, innings, over_no, bucket, points)
-    VALUES (?, ?, ?, ?, ?, ?, NULL)
-  `).run(matchId, user.id, open.game, open.innings, open.over, bucket);
+    VALUES ($1, $2, $3, $4, $5, $6, NULL)
+    ON CONFLICT (match_id, user_id, game, innings, over_no)
+    DO NOTHING
+    RETURNING id
+  `, [
+    matchId,
+    user.id,
+    open.game,
+    open.innings,
+    open.over,
+    bucket
+  ]);
 
-  if (!saved.changes) {
+  if (saved.rowCount === 0) {
     fail(409, 'You already predicted this over');
   }
 
   return { ok: true };
 }
 
-export function settle(ball) {
+export async function settle(ball) {
   const overDone = !ball.extra && ball.legalBalls % 6 === 0;
 
-  if (!overDone && !inningsOver(ball)) return;
+  if (!overDone && !inningsOver(ball)) {
+    return;
+  }
 
   const matchId = ball.matchId || 'demo';
 
-  const result = db.prepare(`
-    SELECT COALESCE(SUM(json_extract(data, '$.totalRuns')), 0) AS runs
+  const result = await pool.query(`
+    SELECT COALESCE(
+      SUM(COALESCE((data->>'totalRuns')::INTEGER, 0)),
+      0
+    ) AS runs
     FROM balls
-    WHERE match = ?
-      AND json_extract(data, '$.game') = ?
-      AND json_extract(data, '$.innings') = ?
-      AND json_extract(data, '$.over') = ?
-  `).get(matchId, ball.game, ball.innings, ball.over);
+    WHERE match = $1
+      AND (data->>'game')::INTEGER = $2
+      AND (data->>'innings')::INTEGER = $3
+      AND (data->>'over')::INTEGER = $4
+  `, [matchId, ball.game, ball.innings, ball.over]);
 
-  const right = result.runs <= 5 ? 0 : result.runs <= 10 ? 1 : 2;
+  const runs = Number(result.rows[0].runs);
 
-  const rows = db.prepare(`
-    SELECT rowid AS id, bucket
+  const right = runs <= 5 ? 0 : runs <= 10 ? 1 : 2;
+
+  const rows = await pool.query(`
+    SELECT id, bucket
     FROM predictions
-    WHERE match_id = ?
-      AND game = ?
-      AND innings = ?
-      AND over_no = ?
+    WHERE match_id = $1
+      AND game = $2
+      AND innings = $3
+      AND over_no = $4
       AND points IS NULL
-  `).all(matchId, ball.game, ball.innings, ball.over);
+  `, [matchId, ball.game, ball.innings, ball.over]);
 
-  for (const row of rows) {
+  for (const row of rows.rows) {
     const gap = Math.abs(BUCKETS.indexOf(row.bucket) - right);
+    const points = [10, 3, 0][gap];
 
-    db.prepare('UPDATE predictions SET points = ? WHERE rowid = ?')
-      .run([10, 3, 0][gap], row.id);
+    await pool.query(`
+      UPDATE predictions
+      SET points = $1
+      WHERE id = $2
+    `, [points, row.id]);
   }
 }
 
-export function leaderboard(matchId = 'demo') {
-  return db.prepare(`
-    SELECT u.name, SUM(p.points) AS points
+export async function leaderboard(matchId = 'demo') {
+  const result = await pool.query(`
+    SELECT
+      u.name,
+      SUM(p.points) AS points
     FROM predictions p
     JOIN users u ON u.id = p.user_id
-    WHERE p.match_id = ? AND p.points IS NOT NULL
-    GROUP BY u.id
-    ORDER BY points DESC
+    WHERE p.match_id = $1
+      AND p.points IS NOT NULL
+    GROUP BY u.id, u.name
+    ORDER BY SUM(p.points) DESC
     LIMIT 20
-  `).all(matchId);
+  `, [matchId]);
+
+  return result.rows.map(row => ({
+    ...row,
+    points: Number(row.points)
+  }));
 }

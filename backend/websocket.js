@@ -1,7 +1,7 @@
 
 import { WebSocketServer } from 'ws';
-import { ballsSince } from './match.js';
-import { db } from './db.js';
+import { ballsSince, getMatchTeams } from './match.js';
+import { pool } from './db.js';
 
 const clients = new Set();
 
@@ -10,6 +10,12 @@ export function broadcast(matchId, message) {
 
   for (const ws of clients) {
     if (ws.matchId !== matchId) continue;
+
+    // Buffer live messages while missed deliveries are being replayed.
+    if (ws.replaying) {
+      ws.pendingMessages.push(message);
+      continue;
+    }
 
     if (ws.bufferedAmount > 1000000) {
       ws.terminate();
@@ -26,30 +32,90 @@ export function attachWebSocket(server) {
     maxPayload: 1024
   });
 
-  wss.on('connection', (ws, req) => {
-    const params = new URL(req.url, 'http://localhost').searchParams;
+  wss.on('connection', async (ws, req) => {
+    const params = new URL(
+      req.url,
+      'http://localhost'
+    ).searchParams;
 
     const matchId = params.get('matchId');
-    const since = Math.max(0, Number(params.get('since')) || 0);
+    const since = Math.max(
+      0,
+      Number(params.get('since')) || 0
+    );
 
-    const match = db.prepare(
-      'SELECT id FROM matches WHERE id = ?'
-    ).get(matchId);
+    ws.on('error', () => {});
 
-    if (!match) {
+    if (!matchId) {
       return ws.close(1008, 'Unknown match');
     }
 
-    ws.matchId = matchId;
-    ws.on('error', () => {});
+    try {
+      const match = await pool.query(
+        'SELECT id FROM matches WHERE id = $1',
+        [matchId]
+      );
 
-    // Replay missed deliveries before subscribing to live updates.
-    for (const ball of ballsSince(since, matchId)) {
-      ws.send(JSON.stringify(ball));
+      if (!match.rows.length) {
+        return ws.close(1008, 'Unknown match');
+      }
+
+      ws.matchId = matchId;
+      ws.replaying = true;
+      ws.pendingMessages = [];
+
+      // Subscribe before fetching missed deliveries.
+      clients.add(ws);
+
+      const missedBalls = await ballsSince(since, matchId);
+
+      if (ws.readyState !== 1) {
+        clients.delete(ws);
+        return;
+      }
+
+      let lastReplayedSeq = since;
+
+      // Replay missed deliveries in sequence order.
+      for (const ball of missedBalls) {
+        ws.send(JSON.stringify(ball));
+        lastReplayedSeq = Math.max(
+          lastReplayedSeq,
+          Number(ball.seq) || 0
+        );
+      }
+
+      // Send live messages collected during replay.
+      for (const message of ws.pendingMessages) {
+        // Avoid replaying a delivery twice.
+        if (
+          message.matchId === matchId &&
+          message.seq != null &&
+          !message.type &&
+          Number(message.seq) <= lastReplayedSeq
+        ) {
+          continue;
+        }
+
+        if (ws.readyState !== 1) break;
+
+        ws.send(JSON.stringify(message));
+      }
+
+      ws.pendingMessages = [];
+      ws.replaying = false;
+
+    } catch (error) {
+      console.error('WebSocket connection error:', error);
+      clients.delete(ws);
+
+      if (ws.readyState === 1) {
+        ws.close(1011, 'Connection error');
+      }
     }
 
-    clients.add(ws);
-
-    ws.on('close', () => clients.delete(ws));
+    ws.on('close', () => {
+      clients.delete(ws);
+    });
   });
 }
