@@ -133,7 +133,14 @@ function getRetryDelay(res, errorText = '') {
 }
 
 export async function askLLM(system, text, feature = 'general') {
+  console.log('ASKLLM CALLED:', feature);
+
   const { LLM_KEY, LLM_MODEL } = process.env;
+
+  console.log('LLM CONFIG:', {
+    hasKey: Boolean(LLM_KEY),
+    model: LLM_MODEL || 'MISSING'
+  });
 
   if (!LLM_KEY || !LLM_MODEL) return null;
 
