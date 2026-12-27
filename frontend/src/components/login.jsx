@@ -3,7 +3,6 @@ import { api, formData } from '../api.js';
 
 export default function Login({ run, onLogin }) {
   const submit = e => {
-    console.log('LOGIN BUTTON CLICKED');
     e.preventDefault();
 
     const data = formData(e);
@@ -11,7 +10,7 @@ export default function Login({ run, onLogin }) {
 
     run(async () => {
       const result = await api(`/auth/${action}`, data);
- console.log('LOGIN RESPONSE:', result);
+
 
       sessionStorage.setItem('token', result.token);
       sessionStorage.setItem('role', result.user.role);

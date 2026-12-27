@@ -11,6 +11,7 @@ export default function MatchDashboard({
   onDeleteMatch,
   onEditMatch
 }) {
+  const [savingEdit, setSavingEdit] = useState(false);
   const [filter, setFilter] = useState('All');
   const [expandedHistory, setExpandedHistory] = useState({});
   const [editingMatchId, setEditingMatchId] = useState(null);
@@ -82,17 +83,21 @@ export default function MatchDashboard({
     }
 
     try {
-      await onEditMatch(editingMatchId, {
-        ...editForm,
-        team1: editForm.team1.trim(),
-        team2: editForm.team2.trim(),
-        venue: editForm.venue.trim()
-      });
+  setSavingEdit(true);
 
-      cancelEditing();
-    } catch (error) {
-      alert(error.message || 'Unable to update match.');
-    }
+  await onEditMatch(editingMatchId, {
+    ...editForm,
+    team1: editForm.team1.trim(),
+    team2: editForm.team2.trim(),
+    venue: editForm.venue.trim()
+  });
+
+  cancelEditing();
+} catch (error) {
+  alert(error.message || 'Unable to update match.');
+} finally {
+  setSavingEdit(false);
+}
   };
 
   const renderInnings = innings => (
@@ -210,9 +215,13 @@ export default function MatchDashboard({
                     </select>
 
                     <div className="match-card-actions">
-                      <button type="submit" className="save-match-button">
-                        Save Changes
-                      </button>
+                      <button
+  type="submit"
+  className="save-match-button"
+  disabled={savingEdit}
+>
+  {savingEdit ? 'Saving...' : 'Save Changes'}
+</button>
 
                       <button
                         type="button"

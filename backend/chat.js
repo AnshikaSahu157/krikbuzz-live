@@ -95,7 +95,7 @@ Return exactly one word:
 ALLOW or BLOCK.
 `;
 
-  const verdict = await askLLM(systemPrompt, message);
+ const verdict = await askLLM(systemPrompt, message, 'moderation');
 
   const result = String(verdict || '')
     .trim()

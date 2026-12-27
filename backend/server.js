@@ -47,6 +47,7 @@ function isDatabaseConnectionError(error) {
 // START MATCH SIMULATOR
 // ==========================================
 
+
 function startSimulator(matchId) {
   if (simulators.has(matchId)) return false;
 
@@ -71,7 +72,10 @@ function startSimulator(matchId) {
 
       const previousBall = await latestBall(matchId);
 
+      // Complete normal matches after the second innings.
+      // Keep the demo match running continuously.
       if (
+        matchId !== 'demo' &&
         previousBall &&
         previousBall.innings === 2 &&
         inningsOver(previousBall)
@@ -94,6 +98,7 @@ function startSimulator(matchId) {
       const ball = await bowl(matchId);
 
       if (
+        matchId !== 'demo' &&
         ball &&
         ball.innings === 2 &&
         inningsOver(ball)
@@ -125,6 +130,7 @@ function startSimulator(matchId) {
   simulators.set(matchId, timer);
   return true;
 }
+
 
 // ==========================================
 // STOP MATCH SIMULATOR
@@ -913,7 +919,7 @@ async function route(req) {
               data->>'batter' AS batter,
               SUM(COALESCE(NULLIF(data->>'batRuns', '')::int, 0)) AS runs,
               COUNT(*) FILTER (
-                WHERE COALESCE(data->>'extra', '') NOT IN ('wide', 'no-ball')
+                WHERE COALESCE(data->>'extra', '') NOT IN ('wide', 'no-ball','no-ball')
               ) AS balls,
               MAX(seq) AS latest_seq
             FROM normalized
@@ -1088,16 +1094,35 @@ console.log('Approx result size:', Buffer.byteLength(
   // MATCH BALLS
   // ========================================
 
-  if (
-    req.method === 'GET' &&
-    url.pathname === '/api/matches/demo/balls'
-  ) {
-    return {
-      balls: await ballsSince(
-        Number(url.searchParams.get('since')) || 0
-      )
-    };
+  // ========================================
+// MATCH BALLS
+// ========================================
+
+const ballsRoute = url.pathname.match(
+  /^\/api\/matches\/([^/]+)\/balls$/
+);
+
+if (req.method === 'GET' && ballsRoute) {
+  const matchId = decodeURIComponent(ballsRoute[1]);
+
+  const since = Math.max(
+    0,
+    Number(url.searchParams.get('since')) || 0
+  );
+
+  const exists = await pool.query(
+    'SELECT id FROM matches WHERE id = $1',
+    [matchId]
+  );
+
+  if (!exists.rows.length) {
+    fail(404, 'Match not found');
   }
+
+  return {
+    balls: await ballsSince(since, matchId)
+  };
+}
 
   // ========================================
   // MANUAL SIMULATION

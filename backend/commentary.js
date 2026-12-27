@@ -3,67 +3,91 @@ import { pool } from './db.js';
 import { askLLM } from './llm.js';
 import { broadcast } from './websocket.js';
 
-// Prevent duplicate and excessive AI commentary requests.
-const lastCommentaryByMatch = new Map();
 const pendingMatches = new Set();
 
-const COMMENTARY_INTERVAL = 30;
-const COMMENTARY_COOLDOWN_MS = 30000;
-const lastRequestAtByMatch = new Map();
+function createFallbackCommentary(ball) {
+  const batter = ball.batter || 'The batter';
+  const runs = Number(ball.batRuns) || 0;
+
+  if (ball.wicket) {
+    return `WICKET! A wicket falls in over ${ball.over}.`;
+  }
+
+  if (runs === 6) {
+    return `SIX! ${batter} clears the boundary.`;
+  }
+
+  if (runs === 4) {
+    return `FOUR! ${batter} finds the boundary.`;
+  }
+
+  if (runs > 0) {
+    return `${batter} takes ${runs} run${runs === 1 ? '' : 's'}.`;
+  }
+
+  if (ball.extra) {
+    return 'An extra is recorded.';
+  }
+
+  return 'No runs from the delivery.';
+}
+
+async function saveCommentary(ball, matchId, line) {
+  ball.commentary = line;
+
+  await pool.query(`
+    UPDATE balls
+    SET data = $1::jsonb
+    WHERE match = $2 AND seq = $3
+  `, [JSON.stringify(ball), matchId, ball.seq]);
+
+  broadcast(matchId, {
+    type: 'commentary',
+    seq: ball.seq,
+    text: line
+  });
+}
 
 export async function addCommentary(ball) {
   if (process.env.AI_COMMENTARY !== 'on') return;
 
   const matchId = ball.matchId || 'demo';
-  const now = Date.now();
-  const lastRequestAt = lastRequestAtByMatch.get(matchId) || 0;
+  const requestKey = `${matchId}:${ball.seq}`;
 
-  if (now - lastRequestAt < COMMENTARY_COOLDOWN_MS) {
-    return;
-  }
+  if (pendingMatches.has(requestKey)) return;
 
-  if (pendingMatches.has(matchId)) return;
-
-  const lastSeq = lastCommentaryByMatch.get(matchId) || 0;
-
-  const isImportant =
-    ball.wicket ||
-    ball.batRuns === 4 ||
-    ball.batRuns === 6;
-
-  if (!isImportant && ball.seq - lastSeq < COMMENTARY_INTERVAL) {
-    return;
-  }
-
-  const {
-    over,
-    ball: ballNo,
-    batter,
-    bowler,
-    batRuns,
-    extra,
-    wicket
-  } = ball;
-
-  const facts = JSON.stringify({
-    over,
-    ballNo,
-    batter,
-    bowler,
-    batRuns,
-    extra,
-    wicket
-  });
-
-  pendingMatches.add(matchId);
-
-  lastCommentaryByMatch.set(matchId, ball.seq);
-  lastRequestAtByMatch.set(matchId, Date.now());
+  pendingMatches.add(requestKey);
 
   try {
+    // Immediately provide commentary without an API request.
+    const fallback = createFallbackCommentary(ball);
+
+    await saveCommentary(ball, matchId, fallback);
+
+    // Prioritize important deliveries and occasional ordinary balls.
+    const isImportant =
+      ball.wicket ||
+      Number(ball.batRuns) === 4 ||
+      Number(ball.batRuns) === 6;
+
+    const periodicBall = Number(ball.seq) % 12 === 0;
+
+    if (!isImportant && !periodicBall) return;
+
+    const facts = JSON.stringify({
+      over: ball.over,
+      ballNo: ball.ball,
+      batter: ball.batter,
+      bowler: ball.bowler,
+      batRuns: ball.batRuns,
+      extra: ball.extra,
+      wicket: ball.wicket
+    });
+
     const line = await askLLM(
-      'Write one short cricket commentary line using only the supplied data. Do not invent names, shots, fielders or statistics.',
-      facts
+      'Write one short cricket commentary line using only the supplied facts. Do not invent names, shots, fielders or statistics.',
+      facts,
+      'commentary'
     );
 
     if (!line) return;
@@ -75,23 +99,11 @@ export async function addCommentary(ball) {
       return;
     }
 
-    ball.commentary = line;
-
-    await pool.query(`
-      UPDATE balls
-      SET data = $1::jsonb
-      WHERE seq = $2
-    `, [JSON.stringify(ball), ball.seq]);
-
-    broadcast(matchId, {
-      type: 'commentary',
-      seq: ball.seq,
-      text: line
-    });
+    await saveCommentary(ball, matchId, line);
 
   } catch (error) {
     console.error('AI commentary error:', error.message);
   } finally {
-    pendingMatches.delete(matchId);
+    pendingMatches.delete(requestKey);
   }
 }

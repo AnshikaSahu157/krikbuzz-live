@@ -86,21 +86,28 @@ export function attachWebSocket(server) {
       }
 
       // Send live messages collected during replay.
-      for (const message of ws.pendingMessages) {
-        // Avoid replaying a delivery twice.
-        if (
-          message.matchId === matchId &&
-          message.seq != null &&
-          !message.type &&
-          Number(message.seq) <= lastReplayedSeq
-        ) {
-          continue;
-        }
+      // Send live messages collected during replay.
+for (const message of ws.pendingMessages) {
+  // Skip balls already delivered during replay.
+  if (
+    message.type === 'ball' &&
+    Number(message.seq) <= lastReplayedSeq
+  ) {
+    continue;
+  }
 
-        if (ws.readyState !== 1) break;
+  if (ws.readyState !== 1) break;
 
-        ws.send(JSON.stringify(message));
-      }
+  ws.send(JSON.stringify(message));
+
+  // Track the latest ball sequence delivered.
+  if (message.type === 'ball') {
+    lastReplayedSeq = Math.max(
+      lastReplayedSeq,
+      Number(message.seq) || 0
+    );
+  }
+}
 
       ws.pendingMessages = [];
       ws.replaying = false;

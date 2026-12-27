@@ -95,20 +95,13 @@ export default function Insights({
 
   const boundaries = fours + sixes;
 
-  const inningsMap = {};
-
-  balls.forEach(ball => {
-    const key = `${ball.game}-${ball.innings}`;
-    inningsMap[key] = ball;
-  });
-
-  const highestInnings = Object.values(inningsMap).reduce(
-    (highest, current) =>
-      (current.runs ?? 0) > (highest?.runs ?? -1)
-        ? current
-        : highest,
-    null
-  );
+  const highestInnings = allInnings.reduce(
+  (highest, current) =>
+    (current.runs ?? 0) > (highest?.runs ?? -1)
+      ? current
+      : highest,
+  null
+);
 
   // Fallback calculations for when backend highlights are unavailable.
   const batterStats = {};

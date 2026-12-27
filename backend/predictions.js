@@ -69,7 +69,7 @@ export async function predict(
 }
 
 export async function settle(ball) {
-  const overDone = !ball.extra && ball.legalBalls % 6 === 0;
+  const overDone = ball.legalBalls % 6 === 0;
 
   if (!overDone && !inningsOver(ball)) {
     return;

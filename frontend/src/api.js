@@ -1,6 +1,6 @@
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-console.log('API BASE:', API_BASE);
+
 export async function api(path, body) {
   const token = sessionStorage.getItem('token');
 
@@ -13,9 +13,18 @@ export async function api(path, body) {
     body: body && JSON.stringify(body)
   });
 
-  const data = await res.json();
+  let data;
 
-  if (!res.ok) throw new Error(data.error);
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error(`Server returned an invalid response (${res.status})`);
+  }
+
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+
   return data;
 }
 

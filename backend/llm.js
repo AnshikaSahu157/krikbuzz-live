@@ -1,5 +1,82 @@
 
+import { pool } from './db.js';
+
 let rateLimitedUntil = 0;
+let usageTablePromise;
+
+const DAILY_TOTAL_LIMIT = 60;
+const DAILY_COMMENTARY_LIMIT = 10;
+const COMMENTARY_COOLDOWN_MS = 60000;
+
+async function ensureUsageTable() {
+  if (!usageTablePromise) {
+    usageTablePromise = pool.query(`
+      CREATE TABLE IF NOT EXISTS ai_usage (
+        usage_date DATE PRIMARY KEY DEFAULT CURRENT_DATE,
+        total_requests INTEGER NOT NULL DEFAULT 0,
+        commentary_requests INTEGER NOT NULL DEFAULT 0,
+        last_commentary_at TIMESTAMPTZ
+      )
+    `);
+  }
+
+  return usageTablePromise;
+}
+
+async function reserveRequest(feature) {
+  await ensureUsageTable();
+
+  const result = await pool.query(`
+    INSERT INTO ai_usage (
+      usage_date,
+      total_requests,
+      commentary_requests,
+      last_commentary_at
+    )
+    VALUES (
+      CURRENT_DATE,
+      1,
+      CASE WHEN $1 = 'commentary' THEN 1 ELSE 0 END,
+      CASE WHEN $1 = 'commentary' THEN NOW() ELSE NULL END
+    )
+    ON CONFLICT (usage_date)
+    DO UPDATE SET
+      total_requests = ai_usage.total_requests + 1,
+
+      commentary_requests =
+        ai_usage.commentary_requests +
+        CASE WHEN $1 = 'commentary' THEN 1 ELSE 0 END,
+
+      last_commentary_at =
+        CASE
+          WHEN $1 = 'commentary' THEN NOW()
+          ELSE ai_usage.last_commentary_at
+        END
+
+    WHERE
+      ai_usage.total_requests < $2
+      AND (
+        $1 <> 'commentary'
+        OR (
+          ai_usage.commentary_requests < $3
+          AND (
+            ai_usage.last_commentary_at IS NULL
+            OR ai_usage.last_commentary_at <=
+              NOW() - ($4 * INTERVAL '1 millisecond')
+          )
+        )
+      )
+
+    RETURNING total_requests, commentary_requests
+  `, [
+    feature,
+    DAILY_TOTAL_LIMIT,
+    DAILY_COMMENTARY_LIMIT,
+    COMMENTARY_COOLDOWN_MS
+  ]);
+
+  return result.rows[0] || null;
+}
 
 function getRetryDelay(res, errorText = '') {
   const retryAfter = res.headers.get('retry-after');
@@ -24,19 +101,17 @@ function getRetryDelay(res, errorText = '') {
   ].filter(Boolean);
 
   if (resetHeaders.length) {
-    // Groq reset values can look like 6s, 2m or 1h.
     const delays = resetHeaders.map(value => {
       const match = value.match(/(\d+(?:\.\d+)?)(ms|s|m|h)/);
 
       if (!match) return 0;
 
       const amount = Number(match[1]);
-      const unit = match[2];
 
       return amount * (
-        unit === 'ms' ? 1 :
-        unit === 's' ? 1000 :
-        unit === 'm' ? 60000 :
+        match[2] === 'ms' ? 1 :
+        match[2] === 's' ? 1000 :
+        match[2] === 'm' ? 60000 :
         3600000
       );
     }).filter(delay => delay > 0);
@@ -57,7 +132,7 @@ function getRetryDelay(res, errorText = '') {
   return 60 * 1000;
 }
 
-export async function askLLM(system, text) {
+export async function askLLM(system, text, feature = 'general') {
   const { LLM_KEY, LLM_MODEL } = process.env;
 
   if (!LLM_KEY || !LLM_MODEL) return null;
@@ -65,6 +140,13 @@ export async function askLLM(system, text) {
   if (Date.now() < rateLimitedUntil) return null;
 
   try {
+    const usage = await reserveRequest(feature);
+
+    if (!usage) {
+      console.warn(`Groq daily budget reached or cooldown active: ${feature}`);
+      return null;
+    }
+
     const res = await fetch(
       'https://api.groq.com/openai/v1/chat/completions',
       {

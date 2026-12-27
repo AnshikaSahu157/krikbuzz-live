@@ -33,8 +33,9 @@ export default function Ask({ run, matchId })  {
     run(async () => {
       try {
         const data = await api(`/matches/${matchId}/ask`, {
-  question: q
+  question: cleanQuestion
 });
+
 
         setAnswer(data.answer || 'No answer received.');
       } catch (error) {

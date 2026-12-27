@@ -90,7 +90,11 @@ export default function Scoreboard({ balls, conn, setMsg, match }) {
           <span className="innings-label">
             {last.team} · INNINGS {last.innings}
           </span>
-          <span className="match-type">T20 MATCH</span>
+         <span className="match-type">
+  {match?.match_type
+    ? `${match.match_type.toUpperCase()} MATCH`
+    : 'MATCH'}
+</span>
         </div>
 
         <div className="main-score">
