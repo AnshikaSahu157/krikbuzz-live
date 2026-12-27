@@ -505,7 +505,7 @@ function buildMatchResponseFromAggregates(match, rows) {
 // ==========================================
 
 async function route(req) {
-  if (req.url === '/api/health') {
+  if (new URL(req.url, 'http://localhost').pathname === '/api/health') {
     return { status: 'ok' };
   }
 
